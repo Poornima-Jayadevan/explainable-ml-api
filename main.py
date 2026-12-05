@@ -7,7 +7,6 @@ import shap
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
-from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from io import StringIO
 
@@ -87,6 +86,7 @@ class RiskInput(BaseModel):
     cb_person_default_on_file: str
 
 
+
 def preprocess(payload: RiskInput) -> pd.DataFrame:
     raw = pd.DataFrame([payload.model_dump()])
 
@@ -97,8 +97,17 @@ def preprocess(payload: RiskInput) -> pd.DataFrame:
         "cb_person_default_on_file",
     ]
 
-    encoded = pd.get_dummies(raw, columns=categorical_cols, drop_first=True)
-    encoded = encoded.reindex(columns=feature_names, fill_value=0)
+    encoded = pd.get_dummies(
+        raw,
+        columns=categorical_cols,
+        drop_first=False
+    )
+
+    encoded = encoded.reindex(
+        columns=feature_names,
+        fill_value=0
+    )
+
     return encoded
 
 
@@ -143,8 +152,24 @@ def health() -> Dict[str, Any]:
     }
 
 
+@app.get("/ready")
+def readiness() -> Dict[str, Any]:
+    if model is None or explainer is None or len(feature_names) == 0:
+        raise HTTPException(
+            status_code=503,
+            detail="Model or SHAP explainer not initialized"
+        )
+
+    return {
+        "status": "ready",
+        "model_loaded": True,
+        "explainer_loaded": True,
+        "n_features": len(feature_names)
+    }
+
+
 @app.get("/features")
-def features() -> Dict[str, Any]:
+def features() -> Dict[str, Any]: 
     return {"feature_names": feature_names}
 
 
@@ -343,17 +368,24 @@ async def batch_predict(file: UploadFile = File(...)) -> Dict[str, Any]:
                 detail=f"CSV missing required columns: {missing}"
             )
 
-        # One-hot encode like training (drop_first=True)
+        # Encode all observed categories and align with training features
         categorical_cols = [
             "person_home_ownership",
             "loan_intent",
             "loan_grade",
             "cb_person_default_on_file",
         ]
-        X_encoded = pd.get_dummies(df_raw[required_cols], columns=categorical_cols, drop_first=True)
+        # One-hot encode and align with training features
+        X_encoded = pd.get_dummies(
+            df_raw[required_cols],
+            columns=categorical_cols,
+            drop_first=False
+        )
 
-        # Align to training features
-        X_encoded = X_encoded.reindex(columns=feature_names, fill_value=0)
+        X_encoded = X_encoded.reindex(
+            columns=feature_names,
+            fill_value=0
+        )
 
         # Predict
         preds = model.predict(X_encoded).astype(int).tolist()
@@ -367,10 +399,20 @@ async def batch_predict(file: UploadFile = File(...)) -> Dict[str, Any]:
             "probability_class_1": probas,
         }
 
+    except HTTPException:
+        raise
+
     except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="Could not decode file. Please upload a UTF-8 CSV.")
+        raise HTTPException(
+            status_code=400,
+            detail="Could not decode file. Please upload a UTF-8 CSV."
+        )
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
     
 @app.post("/batch_explain")
 async def batch_explain(
@@ -416,8 +458,16 @@ async def batch_explain(
             "cb_person_default_on_file",
         ]
 
-        X_encoded = pd.get_dummies(df_raw[required_cols], columns=categorical_cols, drop_first=True)
-        X_encoded = X_encoded.reindex(columns=feature_names, fill_value=0)
+        X_encoded = pd.get_dummies(
+            df_raw[required_cols],
+            columns=categorical_cols,
+            drop_first=False
+        )
+
+        X_encoded = X_encoded.reindex(
+            columns=feature_names,
+            fill_value=0
+        )
 
         # Predictions
         preds = model.predict(X_encoded).astype(int)
@@ -537,10 +587,20 @@ async def batch_explain(
             "results": results
         }
 
+    except HTTPException:
+        raise
+
     except UnicodeDecodeError:
-        raise HTTPException(status_code=400, detail="Could not decode file. Please upload a UTF-8 CSV.")
+        raise HTTPException(
+            status_code=400,
+            detail="Could not decode file. Please upload a UTF-8 CSV."
+        )
+
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(
+            status_code=500,
+            detail=str(e)
+        )
 
 @app.post("/explain_waterfall_png")
 def explain_waterfall_png(payload: RiskInput) -> StreamingResponse:

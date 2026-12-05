@@ -1,4 +1,6 @@
 venv/
+venv_backup/
+.venv/
 __pycache__/
 *.pyc
 *.pyo
@@ -6,3 +8,9 @@ __pycache__/
 *.csv
 archive.zip
 .ipynb_checkpoints/
+
+
+# Environment variables
+.env
+.env.*
+!.env.example
